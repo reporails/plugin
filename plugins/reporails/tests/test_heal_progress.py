@@ -14,6 +14,8 @@ import time
 import unittest
 from pathlib import Path
 
+import pytest
+
 PLUGIN = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN / "hooks" / "heal-progress.sh"
 HOOKS_JSON = PLUGIN / "hooks" / "hooks.json"
@@ -91,6 +93,9 @@ def rep(order, element, status, detail, scores="7.5 → 9.0", path="/p/a/SKILL.m
     return f"location {order} {element}\n{row}\n{extra}outcome: {order} | {element} | {status} | {detail}"
 
 
+@pytest.mark.integration
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/heal-progress.sh", "plugins/reporails/hooks/heal-common.sh")
 class HealProgressTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -426,6 +431,9 @@ ROW = "/p/f.md | accepted | 7.0 → 9.0 | introduced 0 | edits 1 applied | slots
 SHELLS = ["sh"] + (["dash"] if shutil.which("dash") else [])
 
 
+@pytest.mark.integration
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/heal-progress.sh", "plugins/reporails/hooks/heal-common.sh")
 class HealProgressRobustnessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -478,6 +486,7 @@ class HealProgressRobustnessTest(unittest.TestCase):
         out = json.loads(self.run_script(post("r1", 1, report)).stdout)["systemMessage"]
         self.assertTrue(out.startswith("1 e — restored (brand_new_check failed, lost_instructions too)"), out)
 
+    @pytest.mark.module("plugins/reporails/hooks/heal-notice.sh")
     def test_missing_helper_never_blocks_the_dispatch(self):
         for name in ("heal-progress.sh", "heal-notice.sh"):
             bare = Path(self.tmp.name) / ("bare-" + name)
@@ -519,6 +528,9 @@ class HealProgressRobustnessTest(unittest.TestCase):
         self.assertIn("l2", (self.state / "batch").read_text())
 
 
+@pytest.mark.unit
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/hooks.json")
 class HooksJsonTest(unittest.TestCase):
     def commands(self, event):
         entries = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))["hooks"][event]
@@ -534,6 +546,7 @@ class HooksJsonTest(unittest.TestCase):
         wired = [e.get("matcher") for e in entries for h in e["hooks"] if "heal-progress.sh" in h["command"]]
         self.assertEqual(wired, [None])
 
+    @pytest.mark.module("plugins/reporails/hooks/heal-notice.sh")
     def test_heal_notice_is_still_wired(self):
         wired = [m for m, c in self.commands("PreToolUse") if "heal-notice.sh" in c]
         self.assertEqual(wired, ["Agent|Task"])

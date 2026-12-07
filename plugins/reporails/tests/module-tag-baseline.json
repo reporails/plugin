@@ -1,0 +1,11 @@
+[
+  "plugins/reporails/.mcp.json",
+  "plugins/reporails/hooks/ails-lookup.sh",
+  "plugins/reporails/mcp.json",
+  "plugins/reporails/mcp_config.json",
+  "plugins/reporails/skills/ails/workflows/check.md",
+  "plugins/reporails/skills/ails/workflows/explain.md",
+  "plugins/reporails/skills/ails/workflows/preflight.md",
+  "plugins/reporails/skills/ails/workflows/setup.md",
+  "plugins/reporails/skills/ails/workflows/xray.md"
+]

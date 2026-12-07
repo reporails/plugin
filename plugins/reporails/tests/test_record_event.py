@@ -8,6 +8,10 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 PLUGIN = Path(__file__).resolve().parents[1]
 SCRIPT = PLUGIN / "hooks" / "record-event.sh"
 WRAPPER = PLUGIN / "bin" / "ails"
@@ -44,6 +48,8 @@ def bindir(tmp_path):
     return d
 
 
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/record-event.sh")
 def test_fake_ails_gets_args_and_exact_payload(tmp_path):
     d = bindir(tmp_path)
     recorder(d, "ails", "echo noise; echo err >&2\n")
@@ -55,6 +61,8 @@ def test_fake_ails_gets_args_and_exact_payload(tmp_path):
     assert (d / "ails.stdin").read_bytes() == PAYLOAD
 
 
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/record-event.sh")
 def test_no_ails_never_calls_npx(tmp_path):
     d = bindir(tmp_path)
     recorder(d, "npx")
@@ -65,6 +73,8 @@ def test_no_ails_never_calls_npx(tmp_path):
     assert not (d / "npx.argv").exists()
 
 
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/record-event.sh")
 def test_plugin_bin_on_path_never_reaches_npx(tmp_path):
     d = bindir(tmp_path)
     recorder(d, "npx")
@@ -74,6 +84,8 @@ def test_plugin_bin_on_path_never_reaches_npx(tmp_path):
     assert not (d / "npx.argv").exists()
 
 
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/record-event.sh")
 def test_ails_exit_2_still_exits_0_silently(tmp_path):
     d = bindir(tmp_path)
     fake(d, "ails", "cat >/dev/null\necho out; echo err >&2\nexit 2\n")
@@ -83,6 +95,8 @@ def test_ails_exit_2_still_exits_0_silently(tmp_path):
     assert result.stderr == b""
 
 
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/hooks.json", "plugins/reporails/hooks/record-event.sh")
 def test_hooks_json_registers_recorder_on_nine_events():
     hooks = json.loads(HOOKS_JSON.read_text())["hooks"]
     plain = ["SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "SubagentStop", "PreCompact", "PostCompact"]
@@ -98,6 +112,8 @@ def test_hooks_json_registers_recorder_on_nine_events():
         assert entries[0]["hooks"] == [{"type": "command", "command": COMMAND, "async": True}], event
 
 
+@pytest.mark.subsys_hooks
+@pytest.mark.module("plugins/reporails/hooks/hooks.json", "plugins/reporails/hooks/heal-notice.sh", "plugins/reporails/hooks/heal-progress.sh")
 def test_hooks_json_heal_entries_intact():
     hooks = json.loads(HOOKS_JSON.read_text())["hooks"]
     notice = {"type": "command", "command": 'sh "${CLAUDE_PLUGIN_ROOT}"/hooks/heal-notice.sh'}
@@ -107,6 +123,8 @@ def test_hooks_json_heal_entries_intact():
     assert {"hooks": [progress]} in hooks["UserPromptSubmit"]
 
 
+@pytest.mark.subsys_wrapper
+@pytest.mark.module("plugins/reporails/bin/ails")
 def test_wrapper_runs_installed_ails_not_itself(tmp_path):
     d = bindir(tmp_path)
     recorder(d, "ails")
@@ -118,6 +136,8 @@ def test_wrapper_runs_installed_ails_not_itself(tmp_path):
     assert not (d / "npx.argv").exists()
 
 
+@pytest.mark.subsys_wrapper
+@pytest.mark.module("plugins/reporails/bin/ails")
 def test_wrapper_falls_back_to_npx(tmp_path):
     d = bindir(tmp_path)
     recorder(d, "npx")

@@ -1,6 +1,6 @@
 """Guard: the remedy agent must refuse every tool that can start a helper agent or a shell.
 
-Run: python3 -m unittest discover plugins/reporails/tests
+Run: python3 -m pytest plugins/reporails/tests/test_remedy_agent.py
 Set REMEDY_MD to test another copy of agents/remedy.md.
 """
 import json
@@ -8,6 +8,8 @@ import os
 import re
 import unittest
 from pathlib import Path
+
+import pytest
 
 REMEDY_MD = Path(os.environ.get("REMEDY_MD") or Path(__file__).resolve().parents[1] / "agents" / "remedy.md")
 HEAL_MD = REMEDY_MD.parents[1] / "skills" / "ails" / "workflows" / "heal.md"
@@ -42,6 +44,9 @@ def section(text, name):
     return rest[: nxt.start()] if nxt else rest
 
 
+@pytest.mark.unit
+@pytest.mark.subsys_agent
+@pytest.mark.module("plugins/reporails/agents/remedy.md", "plugins/reporails/skills/ails/workflows/heal.md", "plugins/reporails/skills/ails/workflows/remedy-location.md")
 class RemedyAgentTest(unittest.TestCase):
     def test_disallowed_tools_cover_every_helper_starter(self):
         disallowed = frontmatter_disallowed_tools(REMEDY_MD.read_text(encoding="utf-8"))
@@ -311,12 +316,14 @@ class RemedyAgentTest(unittest.TestCase):
         self.assertNotIn("whose `reason` is", start)
         self.assertIn("`reason` sentence", section(HEAL_MD.read_text(encoding="utf-8"), "Finish"))
 
+    @pytest.mark.module("plugins/reporails/skills/ails/SKILL.md")
     def test_skill_md_says_the_per_file_check_carries_no_targets(self):
         skill = SKILL_MD.read_text(encoding="utf-8")
         self.assertNotIn("into every `validate` and `remedy_brief` call", skill)
         self.assertIn("workflows/heal.md", skill)
         self.assertNotIn("remedy_brief", skill.split("`$ARGUMENTS` after")[1])
 
+    @pytest.mark.module("plugins/reporails/skills/ails/SKILL.md", "plugins/reporails/plugin.json", "plugins/reporails/.claude-plugin/plugin.json", "plugins/reporails/.codex-plugin/plugin.json")
     def test_skill_version_matches_every_manifest(self):
         plugin = REMEDY_MD.parents[1]
         versions = {json.loads(p.read_text(encoding="utf-8"))["version"] for p in (

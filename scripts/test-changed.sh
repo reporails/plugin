@@ -6,12 +6,15 @@
 #   --base    the ref to diff against (default HEAD)
 #   --plan    print the selection and the static checks without running them
 #
+# The tag check (scripts/check-test-tags.py) runs first; an untagged test fails the run.
 # A changed file reaches a test file that names its basename. Rules, first match wins:
 #   1. a test file                           -> itself
-#   2. a file some test (or the probe) names -> those tests
-#   3. a test helper or fixture, or a file under plugins/reporails/ no test names
+#   2. a file under plugins/reporails/       -> the tests tagged with that module, else the tests of its
+#                                               subsystem (scripts/check-test-tags.py --select)
+#   3. a file some test (or the probe) names -> those tests
+#   4. a test helper or fixture, or a file under plugins/reporails/ no test names
 #                                            -> FALLBACK full-suite
-#   4. anything else                         -> no test reaches it
+#   5. anything else                         -> no test reaches it
 # The probe needs a logged-in `claude` CLI, so it only runs with RUN_PROBE=1.
 # Set PYTEST_WRAPPER to a command to run pytest under (for example a memory cap).
 # Exit codes: 0 all green, 1 a check failed, 2 usage error or a git command failed.
@@ -27,7 +30,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --plan) PLAN=1 ;;
     --base) BASE=${2:?--base needs a ref}; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) echo "Usage: scripts/test-changed.sh [--plan] [--base REF] [FILE...]" >&2; exit 2 ;;
     *) FILES+=("$1") ;;
   esac
@@ -50,6 +53,12 @@ if [ "${#FILES[@]}" -eq 0 ]; then
   while IFS= read -r f; do
     if [ -n "$f" ]; then FILES+=("$f"); fi
   done < <(printf '%s\n%s\n' "$tracked" "$untracked" | sort -u)
+fi
+
+if ! tag_out=$(python3 scripts/check-test-tags.py 2>&1); then
+  echo "$tag_out"
+  echo "FAIL scripts/check-test-tags.py" >&2
+  exit 1
 fi
 
 mapfile -t CANDIDATES < <(ls "$TESTS_DIR"/test_*.py "$PROBE" 2>/dev/null)
@@ -81,15 +90,24 @@ for f in ${FILES[@]+"${FILES[@]}"}; do
     FALLBACK=1
     continue
   fi
+  if [[ "$f" == plugins/reporails/* ]]; then
+    tagged=$(python3 scripts/check-test-tags.py --select "$f")
+    nodes=$(printf '%s\n' "$tagged" | sed -n 's/^NODE //p')
+    if [ -n "$nodes" ]; then
+      printf '%s\n' "$tagged" | sed -n 's/^NOTE /rule 2 (tags): /p'
+      while IFS= read -r n; do SELECTED[$n]=1; done <<< "$nodes"
+      continue
+    fi
+  fi
   hits=$(named_by "$f")
   if [ -n "$hits" ]; then
-    echo "rule 2 (named by test): $f -> $(echo "$hits" | tr '\n' ' ')"
+    echo "rule 3 (named by test): $f -> $(echo "$hits" | tr '\n' ' ')"
     for h in $hits; do SELECTED[$h]=1; done
   elif [[ "$f" == plugins/reporails/* ]]; then
     echo "FALLBACK full-suite: $f (under plugins/reporails/ and named by no test)"
     FALLBACK=1
   else
-    echo "rule 4: no test reaches $f"
+    echo "rule 5: no test reaches $f"
   fi
 done
 
