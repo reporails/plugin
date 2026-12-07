@@ -10,10 +10,11 @@
 # A changed file reaches a test file that names its basename. Rules, first match wins:
 #   1. a test file                           -> itself
 #   2. a file under plugins/reporails/       -> the tests tagged with that module, else the tests of its
-#                                               subsystem (scripts/check-test-tags.py --select)
-#   3. a file some test (or the probe) names -> those tests
-#   4. a test helper or fixture, or a file under plugins/reporails/ no test names
-#                                            -> FALLBACK full-suite
+#                                               subsystem (scripts/check-test-tags.py --select), plus every
+#                                               test that names it (rule 3); no tag or subsystem
+#                                               covers it -> FALLBACK full-suite, whoever names it
+#   3. any other file some test (or the probe) names -> those tests
+#   4. a test helper or fixture              -> FALLBACK full-suite
 #   5. anything else                         -> no test reaches it
 # The probe needs a logged-in `claude` CLI, so it only runs with RUN_PROBE=1.
 # Set PYTEST_WRAPPER to a command to run pytest under (for example a memory cap).
@@ -30,7 +31,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --plan) PLAN=1 ;;
     --base) BASE=${2:?--base needs a ref}; shift ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     -*) echo "Usage: scripts/test-changed.sh [--plan] [--base REF] [FILE...]" >&2; exit 2 ;;
     *) FILES+=("$1") ;;
   esac
@@ -67,12 +68,13 @@ declare -A SELECTED=()
 FALLBACK=0
 RUN_STATIC=()
 
-# Prints the candidates whose text names the basename of $1.
+# Prints the candidates whose text names the basename of $1. The tag checker's own test is left out:
+# it lists other files' paths as fixture data, so its text names files it does not guard.
 named_by() {
   local esc
   esc=$(basename "$1" | sed 's/[][\.*^$/]/\\&/g')
   grep -lE "(^|[^A-Za-z0-9_-])${esc}([^A-Za-z0-9_-]|\$)" "${CANDIDATES[@]}" 2>/dev/null \
-    | grep -vxF "$1" || true
+    | grep -vxF "$1" | grep -vxF "$TESTS_DIR/test_test_tags.py" || true
 }
 
 for f in ${FILES[@]+"${FILES[@]}"}; do
@@ -92,20 +94,25 @@ for f in ${FILES[@]+"${FILES[@]}"}; do
   fi
   if [[ "$f" == plugins/reporails/* ]]; then
     tagged=$(python3 scripts/check-test-tags.py --select "$f")
-    nodes=$(printf '%s\n' "$tagged" | sed -n 's/^NODE //p')
-    if [ -n "$nodes" ]; then
-      printf '%s\n' "$tagged" | sed -n 's/^NOTE /rule 2 (tags): /p'
-      while IFS= read -r n; do SELECTED[$n]=1; done <<< "$nodes"
+    if printf '%s\n' "$tagged" | grep -q '^FALLBACK reach-all:'; then
+      echo "FALLBACK full-suite: $f (no tag or subsystem covers it)"
+      FALLBACK=1
       continue
     fi
+    nodes=$(printf '%s\n' "$tagged" | sed -n 's/^NODE //p')
+    printf '%s\n' "$tagged" | sed -n 's/^NOTE /rule 2 (tags): /p'
+    while IFS= read -r n; do SELECTED[$n]=1; done <<< "$nodes"
+    hits=$(named_by "$f")
+    if [ -n "$hits" ]; then
+      echo "rule 3 (named by test): $f -> $(echo "$hits" | tr '\n' ' ')"
+      for h in $hits; do SELECTED[$h]=1; done
+    fi
+    continue
   fi
   hits=$(named_by "$f")
   if [ -n "$hits" ]; then
     echo "rule 3 (named by test): $f -> $(echo "$hits" | tr '\n' ' ')"
     for h in $hits; do SELECTED[$h]=1; done
-  elif [[ "$f" == plugins/reporails/* ]]; then
-    echo "FALLBACK full-suite: $f (under plugins/reporails/ and named by no test)"
-    FALLBACK=1
   else
     echo "rule 5: no test reaches $f"
   fi

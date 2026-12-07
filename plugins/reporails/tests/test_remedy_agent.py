@@ -58,6 +58,7 @@ class RemedyAgentTest(unittest.TestCase):
         self.assertIn("mcp__plugin_reporails_reporails__explain", frontmatter_disallowed_tools(text))
         self.assertIn("Do not call `explain`", PROC_MD.read_text(encoding="utf-8"))
 
+    @pytest.mark.module("plugins/reporails/skills/ails/SKILL.md")
     def test_no_surface_names_heal_apply(self):
         for path in (HEAL_MD, PROC_MD, REMEDY_MD, SKILL_MD):
             self.assertNotIn("heal_apply", path.read_text(encoding="utf-8"), path.name)

@@ -9,11 +9,14 @@ Usage:
 Tags (pytest markers, read from the test files without importing them):
   lane       exactly one of the lanes registered in tests/conftest.py (LANES)
   subsystem  one or more `subsys_<name>` from tests/conftest.py (SUBSYSTEMS)
-  module     one or more `@pytest.mark.module("<repo-relative path>", ...)`, each an existing file
-Marks apply from `pytestmark`, the class and the function, and add up.
+  module     one or more `@pytest.mark.module("<repo-relative path>", ...)`, each an existing file under
+             a source root (SOURCE_ROOTS), never a test file or a file elsewhere
+Marks apply from `pytestmark`, the class and the function, and add up. A mark inside a
+`pytest.param(..., marks=...)` is not read.
 
-Floors: every test carries a lane, a subsystem and a module; every source module under
-plugins/reporails/ is tagged by some test or listed in tests/module-tag-baseline.json, which only shrinks.
+Floors: every test carries a lane, a subsystem and a module; every source module under the source roots
+(plugins/reporails/, scripts/), nested files included, is tagged by some test or listed in
+tests/module-tag-baseline.json, which only shrinks.
 
 --select prints one line per result: `NODE <pytest node id>` for a selected test, `NOTE <text>`
 for the rule that selected it, `FALLBACK reach-all: <file> (<reason>)` when no tag or subsystem covers the file.
@@ -22,19 +25,22 @@ Exit codes: 0 ok, 1 a floor failed, 2 usage error.
 """
 import ast
 import json
+import posixpath
 import subprocess
 import sys
 from pathlib import Path
 
-SOURCE_ROOT = "plugins/reporails"
-TESTS_DIR = f"{SOURCE_ROOT}/tests"
+PLUGIN_ROOT = "plugins/reporails"
+# The only places a module tag may point into; the floor walks each recursively.
+SOURCE_ROOTS = (PLUGIN_ROOT, "scripts")
+TESTS_DIR = f"{PLUGIN_ROOT}/tests"
 BASELINE = f"{TESTS_DIR}/module-tag-baseline.json"
 # The subsystem a source file belongs to when no test is tagged with it.
 SUBSYSTEM_DIRS = {
-    f"{SOURCE_ROOT}/hooks/": "hooks",
-    f"{SOURCE_ROOT}/bin/": "wrapper",
-    f"{SOURCE_ROOT}/agents/": "agent",
-    f"{SOURCE_ROOT}/skills/": "agent",
+    f"{PLUGIN_ROOT}/hooks/": "hooks",
+    f"{PLUGIN_ROOT}/bin/": "wrapper",
+    f"{PLUGIN_ROOT}/agents/": "agent",
+    f"{PLUGIN_ROOT}/skills/": "agent",
 }
 
 
@@ -49,7 +55,7 @@ def constants(path):
 
 
 def marks_of(nodes):
-    """Yields (name, literal args) for every `pytest.mark.<name>[(...)]` in the expressions."""
+    """Yields (name, [(literal arg, line)]) for every `pytest.mark.<name>[(...)]` in the expressions."""
     for expr in nodes:
         for item in expr.elts if isinstance(expr, (ast.List, ast.Tuple)) else [expr]:
             call = item if isinstance(item, ast.Call) else None
@@ -57,7 +63,7 @@ def marks_of(nodes):
             if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute)
                     and target.value.attr == "mark" and isinstance(target.value.value, ast.Name)
                     and target.value.value.id == "pytest"):
-                args = [a.value for a in call.args if isinstance(a, ast.Constant)] if call else []
+                args = [(a.value, a.lineno) for a in call.args if isinstance(a, ast.Constant)] if call else []
                 yield target.attr, args
 
 
@@ -88,20 +94,28 @@ def read_tests(root):
 
 
 def tags(marks):
-    """Returns (lanes, subsystems, modules) of a test's marks."""
+    """Returns (lanes, subsystems, [(module path, line)]) of a test's marks."""
     modules = [a for name, args in marks if name == "module" for a in args]
     subsystems = [name[len("subsys_"):] for name, _ in marks if name.startswith("subsys_")]
     lanes = [name for name, _ in marks if name in ("unit", "integration")]
     return lanes, subsystems, modules
 
 
+def is_source(path):
+    """True for a normalised repo-relative path inside a source root, outside the tests and caches."""
+    return (posixpath.normpath(path) == path and any(path.startswith(f"{r}/") for r in SOURCE_ROOTS)
+            and not path.startswith(f"{TESTS_DIR}/") and "__pycache__" not in path)
+
+
 def source_modules(root):
-    done = subprocess.run(["git", "ls-files", SOURCE_ROOT], cwd=root, capture_output=True, text=True)
+    """Lists the source files: tracked plus untracked-not-ignored ones, minus those deleted from disk."""
+    done = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", *SOURCE_ROOTS],
+                          cwd=root, capture_output=True, text=True)
     if done.returncode == 0 and done.stdout.strip():
-        files = done.stdout.split("\n")
+        files = [f for f in done.stdout.split("\n") if f and (root / f).is_file()]
     else:
-        files = [p.relative_to(root).as_posix() for p in (root / SOURCE_ROOT).rglob("*") if p.is_file()]
-    return sorted(f for f in files if f and not f.startswith(f"{TESTS_DIR}/") and "__pycache__" not in f)
+        files = [p.relative_to(root).as_posix() for r in SOURCE_ROOTS for p in (root / r).rglob("*") if p.is_file()]
+    return sorted(f for f in files if f and is_source(f))
 
 
 def check(root):
@@ -119,11 +133,14 @@ def check(root):
                 problems.append(f"{node_id}: subsys_{name} is not registered (registered: {', '.join(subsys_names)})")
         if not modules:
             problems.append(f"{node_id}: no module marker naming the source file it guards")
-        for module in modules:
-            if (root / module).is_file():
+        for module, line in modules:
+            if not is_source(module):
+                problems.append(f"{node_id}: line {line}: module path {module} is not a source file under "
+                                f"{' or '.join(f'{r}/' for r in SOURCE_ROOTS)} (test files and files elsewhere are not modules)")
+            elif (root / module).is_file():
                 tagged.add(module)
             else:
-                problems.append(f"{node_id}: module path {module} does not exist")
+                problems.append(f"{node_id}: line {line}: module path {module} does not exist")
     baseline_file = root / BASELINE
     baseline = set(json.loads(baseline_file.read_text(encoding="utf-8"))) if baseline_file.is_file() else set()
     sources = set(source_modules(root))
@@ -139,7 +156,7 @@ def check(root):
 def select(root, files):
     tests = [(node_id, *tags(marks)) for node_id, marks in read_tests(root)]
     for f in files:
-        hits = [t for t in tests if f in t[3]]
+        hits = [t for t in tests if f in [path for path, _ in t[3]]]
         if hits:
             print(f"NOTE {f}: tagged tests")
         else:

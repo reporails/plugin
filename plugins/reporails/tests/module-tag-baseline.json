@@ -7,5 +7,8 @@
   "plugins/reporails/skills/ails/workflows/explain.md",
   "plugins/reporails/skills/ails/workflows/preflight.md",
   "plugins/reporails/skills/ails/workflows/setup.md",
-  "plugins/reporails/skills/ails/workflows/xray.md"
+  "plugins/reporails/skills/ails/workflows/xray.md",
+  "scripts/check-version.sh",
+  "scripts/test-changed.sh",
+  "scripts/test.sh"
 ]
